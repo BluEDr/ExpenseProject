@@ -130,6 +130,11 @@ export function createApiClient(getSession, setSession, onUnauthorized) {
 
   return {
     get: (path, options) => authorizedFetch(path, options),
+    uploadReceipt: (expenseId, file) => {
+      const body = new FormData();
+      body.append("file", file);
+      return authorizedFetch(`/api/v1/expenses/${expenseId}/attachments`, { method: "POST", body });
+    },
     getBlob: (path) => authorizedFetch(path, { responseType: "blob" }),
     post: (path, payload) =>
       authorizedFetch(path, {

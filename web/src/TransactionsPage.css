@@ -136,6 +136,38 @@
   white-space: nowrap;
 }
 
+.transaction-edit {
+  padding: 8px 10px;
+  color: var(--brand-strong);
+  min-height: 44px;
+}
+
+.transaction-editor {
+  width: min(460px, calc(100% - 24px));
+  background-color: Canvas;
+  color: var(--text-strong);
+  overflow-wrap: anywhere;
+}
+
+.transaction-editor::backdrop {
+  background: rgba(5, 15, 32, 0.55);
+}
+
+.transaction-editor :is(label, input, textarea) {
+  min-width: 0;
+}
+
+.transaction-editor .form-grid {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.transaction-editor-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
 .transaction-footer,
 .transaction-status {
   flex-wrap: wrap;

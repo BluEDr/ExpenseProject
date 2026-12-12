@@ -15,6 +15,9 @@ export default function TransactionsPage({ api, formatMoney }) {
   const [type, setType] = useState("all");
   const [search, setSearch] = useState("");
   const [date, setDate] = useState("");
+  const [editing, setEditing] = useState(null);
+  const [revision, setRevision] = useState(0);
+  const [message, setMessage] = useState("");
 
   const params = new URLSearchParams({ type, limit: pageSize });
   if (date) params.set("date", date);
@@ -62,12 +65,27 @@ export default function TransactionsPage({ api, formatMoney }) {
           {date && <button type="button" onClick={() => setDate("")}>All dates</button>}
         </div>
       </div>
-      <TransactionList key={query} query={query} api={api} formatMoney={formatMoney} />
+      {message && <p role="status" className="feedback success">{message}</p>}
+      <TransactionList
+        key={`${query}:${revision}`}
+        query={query}
+        api={api}
+        formatMoney={formatMoney}
+        onEdit={(item) => { setMessage(""); setEditing(item); }}
+      />
+      {editing && (
+        <TransactionEditor
+          item={editing}
+          api={api}
+          onUpdated={() => setRevision((value) => value + 1)}
+          onClose={(result = "") => { setEditing(null); setMessage(result); }}
+        />
+      )}
     </section>
   );
 }
 
-function TransactionList({ api, query, formatMoney }) {
+function TransactionList({ api, query, formatMoney, onEdit }) {
   const [items, setItems] = useState([]);
   const [totalCount, setTotalCount] = useState(0);
   const [requestedOffset, setRequestedOffset] = useState(0);
@@ -137,6 +155,10 @@ function TransactionList({ api, query, formatMoney }) {
                   <small className="muted">{income ? "Income" : "Expense"}</small>
                 </div>
                 <strong className="transaction-amount">{income ? "+" : "−"}{formatMoney(item.amount)}</strong>
+                <button type="button" className="transaction-edit" onClick={() => onEdit(item)}
+                  aria-label={`Edit ${item.type}: ${item.note || formatMoney(item.amount)}`}>
+                  Edit
+                </button>
               </div>
             </Fragment>
           );
@@ -160,5 +182,109 @@ function TransactionList({ api, query, formatMoney }) {
         {hasMore && <span>Scroll for more ↓</span>}
       </footer>
     </>
+  );
+}
+
+function TransactionEditor({ item, api, onUpdated, onClose }) {
+  const dialog = useRef(null);
+  const [saved, setSaved] = useState(item);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [receipts, setReceipts] = useState(null);
+  const expense = item.type === "expense";
+
+  useEffect(() => {
+    const element = dialog.current;
+    element.showModal();
+    return () => element.close();
+  }, []);
+
+  useEffect(() => {
+    if (!expense) return;
+    const controller = new AbortController();
+    api.get(`/api/v1/expenses/${item.id}/attachments`, { signal: controller.signal })
+      .then(setReceipts)
+      .catch(() => {
+        if (!controller.signal.aborted) setError("Could not load saved receipts.");
+      });
+    return () => controller.abort();
+  }, [api, expense, item.id]);
+
+  async function save(event) {
+    event.preventDefault();
+    const fields = new FormData(event.currentTarget);
+    const amount = Number(fields.get("amount"));
+    const date = fields.get("date");
+    const note = fields.get("note");
+    const receipt = fields.get("receipt");
+    const changed = amount !== saved.amount || date !== saved.date || note !== (saved.note ?? "");
+    setBusy(true);
+    setError("");
+
+    try {
+      if (changed) {
+        const resource = expense ? "expenses" : "incomes";
+        const updated = await api.put(`/api/v1/${resource}/${item.id}`, {
+          amount, date, note, categoryId: item.categoryId,
+        });
+        setSaved(updated);
+        onUpdated();
+      }
+    } catch (reason) {
+      setError(`Could not update ${item.type}. ${reason.message}`);
+      setBusy(false);
+      return;
+    }
+
+    if (receipt?.name) {
+      try {
+        await api.uploadReceipt(item.id, receipt);
+      } catch (reason) {
+        const prefix = changed || saved !== item ? "Expense updated. " : "";
+        setError(`${prefix}Receipt upload failed. ${reason.message}`);
+        setBusy(false);
+        return;
+      }
+    }
+
+    const message = changed ? "Transaction updated." : "";
+    onClose(receipt?.name ? "Expense saved with receipt." : message);
+  }
+
+  return (
+    <dialog ref={dialog} className="panel transaction-editor" aria-labelledby="edit-title"
+      onCancel={(event) => { event.preventDefault(); if (!busy) onClose(); }}>
+      <h2 id="edit-title">Edit {item.type}</h2>
+      <form className="form-grid" onSubmit={save}>
+        <label>Amount
+          <input name="amount" type="number" min="0.01" step="0.01" defaultValue={item.amount} disabled={busy} required />
+        </label>
+        <label>Date
+          <input name="date" type="date" defaultValue={item.date} disabled={busy} required />
+        </label>
+        <label>Note
+          <textarea name="note" maxLength={500} defaultValue={item.note ?? ""} disabled={busy} />
+        </label>
+        {expense && (
+          <>
+            <label>Attach receipt
+              <input name="receipt" type="file" accept=".pdf,.jpg,.jpeg,.png" disabled={busy} />
+              <span className="field-hint">PDF, JPG or PNG, up to 20 MB.</span>
+            </label>
+            {receipts?.length > 0 && (
+              <div>
+                <strong>Saved receipts</strong>
+                {receipts.map((file) => <div key={file.id}>{file.fileName}</div>)}
+              </div>
+            )}
+          </>
+        )}
+        {error && <div role="alert" className="feedback error">{error}</div>}
+        <div className="transaction-editor-actions">
+          <button type="button" disabled={busy} onClick={() => onClose()}>Cancel</button>
+          <button type="submit" className="primary" disabled={busy}>{busy ? "Saving…" : "Save changes"}</button>
+        </div>
+      </form>
+    </dialog>
   );
 }

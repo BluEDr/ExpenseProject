@@ -315,9 +315,7 @@ function App() {
 
   async function uploadExpenseAttachments(expenseId) {
     for (const file of expenseAttachmentFiles) {
-      const formData = new FormData();
-      formData.append("file", file);
-      await api.post(`/api/v1/expenses/${expenseId}/attachments`, formData);
+      await api.uploadReceipt(expenseId, file);
     }
   }
 
