@@ -12,14 +12,6 @@ namespace Expenses.Api.Controllers;
 [Authorize]
 public class ExpenseAttachmentsController : ControllerBase
 {
-    public sealed record AttachmentResponse(
-        Guid Id,
-        Guid ExpenseId,
-        string FileName,
-        string ContentType,
-        long FileSize,
-        DateTime UploadedAtUtc);
-
     private static readonly HashSet<string> AllowedExtensions = new(StringComparer.OrdinalIgnoreCase)
     {
         ".pdf", ".jpg", ".jpeg", ".png"
@@ -32,48 +24,6 @@ public class ExpenseAttachmentsController : ControllerBase
     {
         _db = db;
         _configuration = configuration;
-    }
-
-    [HttpGet]
-    public async Task<ActionResult<IEnumerable<AttachmentResponse>>> List(Guid expenseId, CancellationToken cancellationToken)
-    {
-        var userId = User.FindFirstValue(ClaimTypes.NameIdentifier);
-        if (string.IsNullOrWhiteSpace(userId))
-        {
-            return Unauthorized();
-        }
-
-        var attachments = await _db.ExpenseAttachments
-            .AsNoTracking()
-            .Where(attachment => attachment.ExpenseId == expenseId && attachment.UserId == userId)
-            .OrderByDescending(attachment => attachment.UploadedAtUtc)
-            .Select(attachment => new AttachmentResponse(
-                attachment.Id,
-                attachment.ExpenseId,
-                attachment.FileName,
-                attachment.ContentType,
-                attachment.FileSize,
-                attachment.UploadedAtUtc))
-            .ToListAsync(cancellationToken);
-
-        return Ok(attachments);
-    }
-
-    [HttpGet("{attachmentId:guid}/download")]
-    public async Task<IActionResult> Download(Guid expenseId, Guid attachmentId, CancellationToken cancellationToken)
-    {
-        var attachment = await FindAttachmentAsync(expenseId, attachmentId, cancellationToken);
-        if (attachment == null)
-        {
-            return NotFound("Attachment not found.");
-        }
-
-        if (!System.IO.File.Exists(attachment.StoredFilePath))
-        {
-            return NotFound("Attachment file not found.");
-        }
-
-        return File(System.IO.File.OpenRead(attachment.StoredFilePath), attachment.ContentType, attachment.FileName);
     }
 
     [HttpPost]
@@ -131,55 +81,21 @@ public class ExpenseAttachmentsController : ControllerBase
             StoredFilePath = filePath,
             ContentType = file.ContentType ?? "application/octet-stream",
             FileSize = file.Length,
-            UploadedAtUtc = DateTime.Now
+            UploadedAtUtc = DateTime.UtcNow
         };
 
         _db.ExpenseAttachments.Add(attachment);
         await _db.SaveChangesAsync();
 
-        return Ok(ToResponse(attachment));
-    }
-
-    [HttpDelete("{attachmentId:guid}")]
-    public async Task<IActionResult> Delete(Guid expenseId, Guid attachmentId, CancellationToken cancellationToken)
-    {
-        var attachment = await FindAttachmentAsync(expenseId, attachmentId, cancellationToken);
-        if (attachment == null)
+        return Ok(new
         {
-            return NotFound("Attachment not found.");
-        }
-
-        if (System.IO.File.Exists(attachment.StoredFilePath))
-        {
-            System.IO.File.Delete(attachment.StoredFilePath);
-        }
-
-        _db.ExpenseAttachments.Remove(attachment);
-        await _db.SaveChangesAsync(cancellationToken);
-        return NoContent();
+            attachment.Id,
+            attachment.ExpenseId,
+            attachment.FileName,
+            attachment.StoredFilePath,
+            attachment.ContentType,
+            attachment.FileSize,
+            attachment.UploadedAtUtc
+        });
     }
-
-    private async Task<ExpenseAttachment?> FindAttachmentAsync(Guid expenseId, Guid attachmentId, CancellationToken cancellationToken)
-    {
-        var userId = User.FindFirstValue(ClaimTypes.NameIdentifier);
-        if (string.IsNullOrWhiteSpace(userId))
-        {
-            return null;
-        }
-
-        return await _db.ExpenseAttachments
-            .FirstOrDefaultAsync(
-                attachment => attachment.Id == attachmentId
-                    && attachment.ExpenseId == expenseId
-                    && attachment.UserId == userId,
-                cancellationToken);
-    }
-
-    private static AttachmentResponse ToResponse(ExpenseAttachment attachment) => new(
-        attachment.Id,
-        attachment.ExpenseId,
-        attachment.FileName,
-        attachment.ContentType,
-        attachment.FileSize,
-        attachment.UploadedAtUtc);
 }

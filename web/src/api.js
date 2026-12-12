@@ -79,19 +79,18 @@ export function createApiClient(getSession, setSession, onUnauthorized) {
 
   async function authorizedFetch(path, options = {}, retry = true) {
     const session = getSession();
-    const { responseType, ...fetchOptions } = options;
-    const headers = new Headers(fetchOptions.headers ?? {});
+    const headers = new Headers(options.headers ?? {});
 
     if (session?.accessToken) {
       headers.set("Authorization", `Bearer ${session.accessToken}`);
     }
 
-    if (fetchOptions.body && !headers.has("Content-Type") && !(fetchOptions.body instanceof FormData)) {
+    if (options.body && !headers.has("Content-Type") && !(options.body instanceof FormData)) {
       headers.set("Content-Type", "application/json");
     }
 
     const response = await fetch(joinUrl(path), {
-      ...fetchOptions,
+      ...options,
       headers,
     });
 
@@ -116,10 +115,6 @@ export function createApiClient(getSession, setSession, onUnauthorized) {
       return null;
     }
 
-    if (responseType === "blob") {
-      return response.blob();
-    }
-
     const contentType = response.headers.get("Content-Type") ?? "";
     if (contentType.includes("application/json")) {
       return response.json();
@@ -129,8 +124,7 @@ export function createApiClient(getSession, setSession, onUnauthorized) {
   }
 
   return {
-    get: (path, options) => authorizedFetch(path, options),
-    getBlob: (path) => authorizedFetch(path, { responseType: "blob" }),
+    get: (path) => authorizedFetch(path),
     post: (path, payload) =>
       authorizedFetch(path, {
         method: "POST",

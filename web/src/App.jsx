@@ -1,8 +1,7 @@
-import { useEffect, useMemo, useRef, useState, startTransition } from "react";
+import { useEffect, useMemo, useState, startTransition } from "react";
 import "./App.css";
 import logo from "./assets/logo.png";
 import { authRequest, clearSession, createApiClient, loadSession, saveSession } from "./api";
-import TransactionsPage from "./TransactionsPage";
 
 const appVersion = import.meta.env.VITE_APP_VERSION || "dev";
 
@@ -42,7 +41,6 @@ const defaultDashboard = {
 
 function App() {
   const [session, setSessionState] = useState(() => loadSession());
-  const [showTransactions, setShowTransactions] = useState(() => window.location.hash === "#transactions");
   const [authMode, setAuthMode] = useState("login");
   const [authForm, setAuthForm] = useState({
     email: "",
@@ -68,9 +66,6 @@ function App() {
   const [menuOpen, setMenuOpen] = useState(false);
   const [quickStatus, setQuickStatus] = useState("");
   const [deleteDialog, setDeleteDialog] = useState(null);
-  const [expenseAttachmentFiles, setExpenseAttachmentFiles] = useState([]);
-  const [existingAttachments, setExistingAttachments] = useState([]);
-  const quickAttachmentInputRef = useRef(null);
   const [revealedMetrics, setRevealedMetrics] = useState(() => ({
     monthlyBalance: false,
     dailyBalance: false,
@@ -119,17 +114,6 @@ function App() {
       : "Add income";
 
   useEffect(() => {
-    function handleNavigation() {
-      setShowTransactions(window.location.hash === "#transactions");
-      setMenuOpen(false);
-      window.scrollTo(0, 0);
-    }
-
-    window.addEventListener("hashchange", handleNavigation);
-    return () => window.removeEventListener("hashchange", handleNavigation);
-  }, []);
-
-  useEffect(() => {
     setMenuOpen(false);
   }, [month, dayNumber, session]);
 
@@ -171,34 +155,7 @@ function App() {
   );
 
   useEffect(() => {
-    if (!editingExpenseId) {
-      setExistingAttachments([]);
-      return undefined;
-    }
-
-    let cancelled = false;
-
-    async function loadAttachments() {
-      try {
-        const attachments = await api.get(`/api/v1/expenses/${editingExpenseId}/attachments`);
-        if (!cancelled) {
-          setExistingAttachments(attachments ?? []);
-        }
-      } catch (error) {
-        if (!cancelled) {
-          setFeedback({ type: "error", message: error.message });
-        }
-      }
-    }
-
-    loadAttachments();
-    return () => {
-      cancelled = true;
-    };
-  }, [api, editingExpenseId]);
-
-  useEffect(() => {
-    if (!session?.accessToken || showTransactions) {
+    if (!session?.accessToken) {
       return;
     }
 
@@ -249,7 +206,7 @@ function App() {
     return () => {
       cancelled = true;
     };
-  }, [api, dayNumber, month, reloadKey, session, showTransactions, today]);
+  }, [api, dayNumber, month, reloadKey, session, today]);
 
   async function handleAuthSubmit(event) {
     event.preventDefault();
@@ -287,71 +244,21 @@ function App() {
       note: trimToNull(expenseForm.note),
     };
 
-    const isEditing = Boolean(editingExpenseId);
-    setBusy(true);
-    setFeedback({ type: "", message: "" });
-
-    try {
-      const savedExpense = isEditing
-        ? await api.put(`/api/v1/expenses/${editingExpenseId}`, payload)
-        : await api.post("/api/v1/expenses", payload);
-      const expenseId = isEditing ? editingExpenseId : savedExpense.id;
-
-      await uploadExpenseAttachments(expenseId);
-      setExpenseForm(emptyExpense);
-      setExpenseAttachmentFiles([]);
-      setEditingExpenseId(null);
-      setFeedback({
-        type: "success",
-        message: `Expense ${isEditing ? "updated" : "added"}${expenseAttachmentFiles.length ? ` with ${expenseAttachmentFiles.length} attachment(s)` : ""}.`,
-      });
-      setReloadKey((value) => value + 1);
-    } catch (error) {
-      setFeedback({ type: "error", message: error.message });
-    } finally {
-      setBusy(false);
+    if (editingExpenseId) {
+      await submitEntity(
+        `/api/v1/expenses/${editingExpenseId}`,
+        payload,
+        "Expense updated.",
+        () => {
+          setExpenseForm(emptyExpense);
+          setEditingExpenseId(null);
+        },
+        "put",
+      );
+      return;
     }
-  }
 
-  async function uploadExpenseAttachments(expenseId) {
-    for (const file of expenseAttachmentFiles) {
-      const formData = new FormData();
-      formData.append("file", file);
-      await api.post(`/api/v1/expenses/${expenseId}/attachments`, formData);
-    }
-  }
-
-  function removeSelectedAttachment(fileIndex) {
-    setExpenseAttachmentFiles((files) => files.filter((_, index) => index !== fileIndex));
-  }
-
-  async function downloadAttachment(attachment) {
-    try {
-      const blob = await api.getBlob(`/api/v1/expenses/${attachment.expenseId}/attachments/${attachment.id}/download`);
-      const url = URL.createObjectURL(blob);
-      const link = document.createElement("a");
-      link.href = url;
-      link.download = attachment.fileName;
-      link.click();
-      URL.revokeObjectURL(url);
-    } catch (error) {
-      setFeedback({ type: "error", message: error.message });
-    }
-  }
-
-  async function deleteAttachment(attachment) {
-    setBusy(true);
-    setFeedback({ type: "", message: "" });
-
-    try {
-      await api.delete(`/api/v1/expenses/${attachment.expenseId}/attachments/${attachment.id}`);
-      setExistingAttachments((attachments) => attachments.filter((item) => item.id !== attachment.id));
-      setFeedback({ type: "success", message: "Attachment deleted." });
-    } catch (error) {
-      setFeedback({ type: "error", message: error.message });
-    } finally {
-      setBusy(false);
-    }
+    await submitEntity("/api/v1/expenses", payload, "Expense added.", () => setExpenseForm(emptyExpense));
   }
 
   function resetQuickComposer(nextMode = quickEntryMode) {
@@ -362,8 +269,6 @@ function App() {
     setEditingExpenseId(null);
     setEditingIncomeId(null);
     setExpenseForm(emptyExpense);
-    setExpenseAttachmentFiles([]);
-    setExistingAttachments([]);
     setIncomeForm(emptyIncome);
   }
 
@@ -393,29 +298,6 @@ function App() {
       note: trimToNull(quickNote),
       status: currentForm.status,
     };
-
-    if (isQuickExpenseMode && expenseAttachmentFiles.length > 0) {
-      setBusy(true);
-      setFeedback({ type: "", message: "" });
-      setQuickStatus("");
-
-      try {
-        const savedExpense = editingId
-          ? await api.put(`${resourcePath}/${editingId}`, payload)
-          : await api.post(resourcePath, payload);
-        await uploadExpenseAttachments(editingId ?? savedExpense.id);
-        const attachmentCount = expenseAttachmentFiles.length;
-        resetQuickComposer(quickEntryMode);
-        setQuickStatus(`OK. Expense ${editingId ? "updated" : "added"} with ${attachmentCount} attachment(s).`);
-        setFeedback({ type: "success", message: `Expense ${editingId ? "updated" : "added"} from numpad.` });
-        setReloadKey((value) => value + 1);
-      } catch (error) {
-        setFeedback({ type: "error", message: error.message });
-      } finally {
-        setBusy(false);
-      }
-      return;
-    }
 
     await submitEntity(
       editingId ? `${resourcePath}/${editingId}` : resourcePath,
@@ -602,7 +484,6 @@ function App() {
       categoryId: item.categoryId ?? "",
       status: item.status ?? "Confirmed",
     });
-    setExpenseAttachmentFiles([]);
     setFeedback({ type: "success", message: "Expense loaded into quick edit." });
     window.scrollTo({ top: 0, behavior: "smooth" });
   }
@@ -746,69 +627,53 @@ function App() {
     );
   }
 
-  const header = (
-    <header className="topbar topbar-mobile">
-      <div className="brand-lockup">
-        <img className="brand-logo" src={logo} alt="Expense Manager logo" />
-        <div className="brand-copy">
-          <p className="brand-title">Expense Manager</p>
-          <p className="muted">{todayLabel}</p>
-        </div>
-      </div>
-      <nav className="page-nav" aria-label="Pages">
-        <a href="#dashboard" aria-current={!showTransactions ? "page" : undefined}>Dashboard</a>
-        <a href="#transactions" aria-current={showTransactions ? "page" : undefined}>Transactions</a>
-      </nav>
-      <div className="topbar-menu-area">
-        <span className="app-version" aria-label={`Application version ${appVersion}`}>
-          {appVersion}
-        </span>
-        <div className="menu-anchor">
-          <button
-            type="button"
-            className="burger-button"
-            aria-label="Open account menu"
-            aria-expanded={menuOpen}
-            onClick={() => setMenuOpen((value) => !value)}
-          >
-            <span />
-            <span />
-            <span />
-          </button>
-          {menuOpen ? (
-            <div className="burger-menu">
-              <p className="eyebrow">Account</p>
-              <strong>{session.email}</strong>
-              <span className="muted">Month {formatYearMonth(month)}</span>
-              <button
-                type="button"
-                className="theme-toggle"
-                onClick={() => setTheme((current) => (current === "light" ? "dark" : "light"))}
-              >
-                {theme === "light" ? "Switch to dark theme" : "Switch to light theme"}
-              </button>
-              <button type="button" onClick={handleLogout}>
-                Logout
-              </button>
-            </div>
-          ) : null}
-        </div>
-      </div>
-    </header>
-  );
-
-  if (showTransactions) {
-    return (
-      <main className="shell shell-mobile-first">
-        {header}
-        <TransactionsPage api={api} formatMoney={formatMoney} />
-      </main>
-    );
-  }
-
   return (
     <main className="shell shell-mobile-first">
-      {header}
+      <header className="topbar topbar-mobile">
+        <div className="brand-lockup">
+          <img className="brand-logo" src={logo} alt="Expense Manager logo" />
+          <div className="brand-copy">
+            <p className="brand-title">Expense Manager</p>
+            <p className="muted">{todayLabel}</p>
+          </div>
+        </div>
+        <div className="topbar-menu-area">
+          <span className="app-version" aria-label={`Application version ${appVersion}`}>
+            {appVersion}
+          </span>
+          <div className="menu-anchor">
+            <button
+              type="button"
+              className="burger-button"
+              aria-label="Open account menu"
+              aria-expanded={menuOpen}
+              onClick={() => setMenuOpen((value) => !value)}
+            >
+              <span />
+              <span />
+              <span />
+            </button>
+            {menuOpen ? (
+              <div className="burger-menu">
+                <p className="eyebrow">Account</p>
+                <strong>{session.email}</strong>
+                <span className="muted">Month {formatYearMonth(month)}</span>
+                <button
+                  type="button"
+                  className="theme-toggle"
+                  onClick={() => setTheme((current) => (current === "light" ? "dark" : "light"))}
+                >
+                  {theme === "light" ? "Switch to dark theme" : "Switch to light theme"}
+                </button>
+                <button type="button" onClick={handleLogout}>
+                  Logout
+                </button>
+              </div>
+            ) : null}
+          </div>
+        </div>
+      </header>
+
       {feedback.message && <p className={`feedback ${feedback.type}`}>{feedback.message}</p>}
 
       <section className="mobile-home-grid mobile-home-grid-priority">
@@ -887,8 +752,7 @@ function App() {
             </button>
           </div>
 
-          <div className="quick-note-row">
-            <label className="quick-note-field">
+          <label className="quick-note-field">
             <input
               type="text"
               value={quickNote}
@@ -896,35 +760,7 @@ function App() {
               placeholder={`Optional ${isQuickExpenseMode ? "expense" : "income"} note`}
               aria-label={`${isQuickExpenseMode ? "Expense" : "Income"} note`}
             />
-            </label>
-            <input
-              ref={quickAttachmentInputRef}
-              className="visually-hidden"
-              type="file"
-              accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png"
-              multiple
-              onChange={(event) => setExpenseAttachmentFiles(Array.from(event.target.files ?? []))}
-            />
-            <button
-              type="button"
-              className="quick-attachment-button"
-              aria-label={isQuickExpenseMode ? "Attach receipt" : "Attachments are available for expenses only"}
-              title={isQuickExpenseMode ? "Attach receipt" : "Attachments are available for expenses only"}
-              disabled={!isQuickExpenseMode}
-              onClick={() => quickAttachmentInputRef.current?.click()}
-            >
-              <PaperclipIcon />
-              {expenseAttachmentFiles.length > 0 ? <span>{expenseAttachmentFiles.length}</span> : null}
-            </button>
-          </div>
-          {isQuickExpenseMode && expenseAttachmentFiles.length > 0 ? (
-            <AttachmentList
-              title="Ready to upload"
-              attachments={expenseAttachmentFiles}
-              onRemove={removeSelectedAttachment}
-              pending
-            />
-          ) : null}
+          </label>
 
           <div className="quick-actions">
             <button type="button" className="primary quick-submit" disabled={busy} onClick={handleQuickSubmit}>
@@ -1067,38 +903,11 @@ function App() {
               onChange={(event) => setExpenseForm({ ...expenseForm, note: event.target.value })}
             />
           </label>
-          <label>
-            Receipt attachments
-            <input
-              type="file"
-              accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png"
-              multiple
-              onChange={(event) => setExpenseAttachmentFiles(Array.from(event.target.files ?? []))}
-            />
-            <span className="field-hint">PDF, JPG, or PNG. Maximum 20 MB per file.</span>
-          </label>
-          {expenseAttachmentFiles.length > 0 ? (
-            <AttachmentList
-              title="Ready to upload"
-              attachments={expenseAttachmentFiles}
-              onRemove={removeSelectedAttachment}
-              pending
-            />
-          ) : null}
-          {editingExpenseId ? (
-            <AttachmentList
-              title="Saved attachments"
-              attachments={existingAttachments}
-              onDownload={downloadAttachment}
-              onRemove={deleteAttachment}
-              busy={busy}
-            />
-          ) : null}
           <button className="primary" type="submit" disabled={busy}>
             {editingExpenseId ? "Update expense" : "Add expense"}
           </button>
           {editingExpenseId ? (
-            <button type="button" className="ghost" onClick={() => { setExpenseForm(emptyExpense); setExpenseAttachmentFiles([]); setEditingExpenseId(null); }}>
+            <button type="button" className="ghost" onClick={() => { setExpenseForm(emptyExpense); setEditingExpenseId(null); }}>
               Cancel edit
             </button>
           ) : null}
@@ -1339,69 +1148,12 @@ function DataPanel({ title, items, emptyText, renderItem, onDelete, onEdit }) {
   );
 }
 
-function AttachmentList({ title, attachments, onDownload, onRemove, pending = false, busy = false }) {
-  return (
-    <section className="attachment-section" aria-label={title}>
-      <p className="attachment-title">{title}</p>
-      {attachments.length === 0 ? (
-        <p className="muted attachment-empty">No attachments yet.</p>
-      ) : (
-        <ul className="attachment-list">
-          {attachments.map((attachment, index) => {
-            const name = pending ? attachment.name : attachment.fileName;
-            const size = pending ? attachment.size : attachment.fileSize;
-            const key = pending ? `${attachment.name}-${attachment.lastModified}-${index}` : attachment.id;
-
-            return (
-              <li key={key}>
-                <span className="attachment-name" title={name}>{name}</span>
-                <span className="attachment-size">{formatFileSize(size)}</span>
-                <span className="attachment-actions">
-                  {!pending ? (
-                    <button type="button" className="ghost attachment-action" onClick={() => onDownload(attachment)} disabled={busy}>
-                      Download
-                    </button>
-                  ) : null}
-                  <button
-                    type="button"
-                    className="ghost attachment-action attachment-delete"
-                    onClick={() => onRemove(pending ? index : attachment)}
-                    disabled={busy}
-                  >
-                    Remove
-                  </button>
-                </span>
-              </li>
-            );
-          })}
-        </ul>
-      )}
-    </section>
-  );
-}
-
-function PaperclipIcon() {
-  return (
-    <svg viewBox="0 0 24 24" aria-hidden="true">
-      <path
-        d="m8 12.5 6.36-6.36a3.5 3.5 0 1 1 4.95 4.95l-8.13 8.13a5 5 0 0 1-7.07-7.07l8.84-8.84"
-        fill="none"
-        stroke="currentColor"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-        strokeWidth="1.8"
-      />
-    </svg>
-  );
-}
-
 function ActivityTablePanel({ title, items, emptyText, onDelete, onEdit }) {
   return (
     <article className="panel activity-panel">
       <div className="panel-header">
         <div className="activity-panel-heading">
           <h2>{title}</h2>
-          <a className="activity-view-all" href="#transactions">View all →</a>
           <div className="activity-legend" aria-label="Activity type legend">
             <span className="activity-legend-item">
               <span className="activity-type-dot activity-type-dot-expense" aria-hidden="true" />
@@ -1619,19 +1371,6 @@ function formatCompactMoney(value) {
     currency: "EUR",
     maximumFractionDigits: 2,
   }).format(Number(value));
-}
-
-function formatFileSize(value) {
-  const bytes = Number(value);
-  if (!Number.isFinite(bytes) || bytes < 0) {
-    return "Unknown size";
-  }
-
-  if (bytes < 1024 * 1024) {
-    return `${Math.max(1, Math.round(bytes / 1024))} KB`;
-  }
-
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
 function currentYearMonth() {

@@ -16,7 +16,6 @@ The project contains:
 - Create recurring income sources, such as salary or freelance work.
 - Upload attachments to expenses, for example receipts and screenshots.
 - Review monthly balances, daily allowances, and recent activity.
-- Search the full transaction history by note, type, and transaction date. Scroll to load 20 more entries at a time.
 - Switch between light and dark themes.
 - Keep each user's financial records separate.
 
